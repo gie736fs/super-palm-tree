@@ -1,0 +1,65 @@
+name: Windows 2022 xx - SSH Tunnel (Fixed & Stable)
+
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 9999
+    
+    env:
+      VM_PWD: ${{ secrets.PS }}
+
+    steps:
+      - name: Configure System Security (Add User & Set Pass)
+        shell: powershell
+        run: |
+          # Enable RDP & Firewall
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 1
+
+          # Create Secure Password Object from Secret PS
+          $securePass = ConvertTo-SecureString $env:VM_PWD -AsPlainText -Force
+          
+          # Create New Admin "SysOperator"
+          $user = "SysOperator"
+          New-LocalUser -Name $user -Password $securePass -FullName "System Operator" -Description "Secure Account"
+          Add-LocalGroupMember -Group "Administrators" -Member $user
+
+          # Update "runneradmin" Password using the same Secret
+          # এটি ডিফল্ট ইউজারের পাসওয়ার্ড আপনার PS সিক্রেট দিয়ে সেট করে দেবে
+          net user runneradmin $env:VM_PWD
+
+      - name: Start SSH Tunnel (Auto-Reconnect)
+        shell: powershell
+        run: |
+          Write-Host "---------------------------------------------------"
+          Write-Host "RDP Host: l16z9pfrj.localto.net"
+          Write-Host "RDP Port: 6046 (Check your dashboard if port changes)"
+          Write-Host "User: runneradmin / SysOperator"
+          Write-Host "Pass: (Your Secret PS)"
+          Write-Host "---------------------------------------------------"
+
+          # SSH Command Setup
+          # ServerAliveInterval=60 : প্রতি ৬০ সেকেন্ডে সার্ভারে পিং করবে যাতে কানেকশন Alive থাকে
+          # StrictHostKeyChecking=no : কনফার্মেশন প্রম্পট এড়ানোর জন্য
+          
+          $maxRetries = 1000
+          $retryCount = 0
+
+          while ($retryCount -lt $maxRetries) {
+              Write-Host "Establishing SSH Tunnel... (Attempt: $retryCount)"
+              
+              try {
+                  # আপনার নতুন দেওয়া SSH লিংক ও পোর্ট (6046) এখানে আপডেট করা হয়েছে:
+                  ssh -o ServerAliveInterval=60 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=no -p 223 4BuEzuO78o9Svtqpbr0QJKdguZkwLxyXRu37Pukjn52sBnXpgN_sDUh0b4v7o9QI2RC88EZ3ERjnF1-xyzKKDA@l16z9pfrj.localto.net -R6046:127.0.0.1:3389 -N
+              }
+              catch {
+                  Write-Host "SSH Error occurred: $_"
+              }
+
+              Write-Host "Tunnel Disconnected! Reconnecting in 5 seconds..."
+              Start-Sleep -Seconds 5
+              $retryCount++
+          }
